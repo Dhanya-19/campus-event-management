@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import time
 import urllib.request
@@ -7,9 +7,9 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 from jose import JWTError, jwt
 
-SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production")
-ALGORITHM = os.getenv("ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
+
+
 FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "campusconnect-auth-15af9")
 
 _GOOGLE_CERTS_URL = (

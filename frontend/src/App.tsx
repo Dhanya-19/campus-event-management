@@ -7,6 +7,7 @@ import RegisterPage from "./pages/RegisterPage";
 import StudentDashboard from "./pages/StudentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import EventDetailsPage from "./pages/EventDetailsPage";
+import ProfilePage from "./pages/ProfilePage";
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
@@ -35,9 +36,11 @@ function AppRoutes() {
       <Route path="/" element={<HomeRedirect />} />
 
       <Route element={<ProtectedRoute />}>
+        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/events/:id" element={<EventDetailsPage />} />
+
         <Route element={<RoleGuard allowedRoles={["student"]} />}>
           <Route path="/student-dashboard" element={<StudentDashboard />} />
-          <Route path="/events/:id" element={<EventDetailsPage />} />
         </Route>
 
         <Route element={<RoleGuard allowedRoles={["admin", "organiser"]} />}>

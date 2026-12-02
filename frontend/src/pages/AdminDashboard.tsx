@@ -6,6 +6,8 @@ import {
   CalendarDays,
   CalendarX,
   CheckCircle2,
+  Download,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -18,7 +20,7 @@ import {
 } from "lucide-react";
 
 import { approveOrganiser, listOrganisers } from "../api/auth";
-import { createEvent, getEventRegistrations, getManagedEvents } from "../api/events";
+import { createEvent, getEventRegistrations, getManagedEvents, updateEvent } from "../api/events";
 import { useAuth } from "../context/AuthContext";
 import type { User } from "../types/auth";
 import type { CustomField, CustomFieldType, Event, EventCreate, EventParticipant } from "../types/event";
@@ -41,6 +43,21 @@ const emptyForm: EventCreate = {
   custom_fields: [],
 };
 
+function toDateTimeLocal(isoString: string): string {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
 function StatCard({ label, value, icon, tone }: { label: string; value: number; icon: ReactNode; tone: string }) {
   return (
     <div className="panel flex items-center gap-4 p-5">
@@ -62,6 +79,7 @@ export default function AdminDashboard() {
   const [organisers, setOrganisers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -128,6 +146,41 @@ export default function AdminDashboard() {
     fetchData();
   }, [isAdmin]);
 
+  function openCreateForm() {
+    setEditingEventId(null);
+    setFormData(emptyForm);
+    setCustomFields([]);
+    setMessage("");
+    setError("");
+    setShowForm(true);
+  }
+
+  function openEditForm(event: Event) {
+    setEditingEventId(event.id);
+    setFormData({
+      title: event.title,
+      description: event.description ?? "",
+      event_type: event.event_type,
+      venue: event.venue,
+      event_date: toDateTimeLocal(event.event_date),
+      registration_deadline: toDateTimeLocal(event.registration_deadline),
+      max_participants: event.max_participants,
+      custom_fields: event.custom_fields ?? [],
+    });
+    setCustomFields((event.custom_fields ?? []).map((f) => ({ ...f, options: [...(f.options || [])] })));
+    setMessage("");
+    setError("");
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function closeForm() {
+    setShowForm(false);
+    setEditingEventId(null);
+    setFormData(emptyForm);
+    setCustomFields([]);
+  }
+
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
     const { name, value } = e.target;
     setFormData((previous) => ({
@@ -164,7 +217,7 @@ export default function AdminDashboard() {
     setCustomFields((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleCreateEvent(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSaveEvent(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     try {
@@ -173,22 +226,26 @@ export default function AdminDashboard() {
       setError("");
 
       const validFields = customFields.filter((f) => f.label.trim().length > 0);
-
-      await createEvent({
+      const payload: EventCreate = {
         ...formData,
         description: formData.description || null,
         event_date: new Date(formData.event_date).toISOString(),
         registration_deadline: new Date(formData.registration_deadline).toISOString(),
         custom_fields: validFields,
-      });
+      };
 
-      setMessage("Event created successfully!");
-      setFormData(emptyForm);
-      setCustomFields([]);
-      setShowForm(false);
+      if (editingEventId !== null) {
+        await updateEvent(editingEventId, payload);
+        setMessage("Event updated successfully!");
+      } else {
+        await createEvent(payload);
+        setMessage("Event created successfully!");
+      }
+
+      closeForm();
       await fetchData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create event.");
+      setError(err instanceof Error ? err.message : "Unable to save event.");
     } finally {
       setSubmitting(false);
     }
@@ -206,6 +263,46 @@ export default function AdminDashboard() {
     } finally {
       setLoadingParticipants(false);
     }
+  }
+
+  function handleExportCsv() {
+    if (!selectedEvent || participants.length === 0) return;
+
+    const customCols = selectedEvent.custom_fields || [];
+    const headers = [
+      "Student Name",
+      "Email",
+      "USN",
+      "Department",
+      "Phone",
+      "Registered At",
+      ...customCols.map((f) => f.label || f.name),
+    ];
+
+    const rows = participants.map((p) => [
+      p.student_name,
+      p.student_email,
+      p.usn ?? "",
+      p.department ?? "",
+      p.phone ?? "",
+      new Date(p.registered_at).toLocaleString("en-IN"),
+      ...customCols.map((f) => p.custom_responses?.[f.name] ?? ""),
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map((row) => row.map(escapeCsvCell).join(","))
+      .join("\r\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug = selectedEvent.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "event";
+    link.href = url;
+    link.download = `${slug}-participants.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   async function handleApprovalToggle(organiserId: number, approve: boolean) {
@@ -274,11 +371,7 @@ export default function AdminDashboard() {
 
           {activeTab === "events" && (
             <button
-              onClick={() => {
-                setShowForm(!showForm);
-                setMessage("");
-                setError("");
-              }}
+              onClick={() => (showForm ? closeForm() : openCreateForm())}
               className="btn btn-primary px-5 py-3"
             >
               {showForm ? <X size={18} /> : <Plus size={18} />}
@@ -370,10 +463,16 @@ export default function AdminDashboard() {
 
           {showForm && (
             <section className="panel mt-8 p-6 sm:p-8">
-              <h2 className="text-xl font-semibold">Create new event</h2>
-              <p className="mt-1 text-sm text-muted">Students will see it as soon as you save.</p>
+              <h2 className="text-xl font-semibold">
+                {editingEventId !== null ? "Edit event" : "Create new event"}
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                {editingEventId !== null
+                  ? "Update event details, capacity, or registration deadline."
+                  : "Students will see it as soon as you save."}
+              </p>
 
-              <form onSubmit={handleCreateEvent} className="mt-6 grid gap-5 md:grid-cols-2">
+              <form onSubmit={handleSaveEvent} className="mt-6 grid gap-5 md:grid-cols-2">
                 <div>
                   <label htmlFor="title" className="label">Event title</label>
                   <input id="title" name="title" value={formData.title} onChange={handleChange} required placeholder="e.g. AI Hackathon" className="input" />
@@ -416,7 +515,6 @@ export default function AdminDashboard() {
                   <input id="registration_deadline" type="datetime-local" name="registration_deadline" value={formData.registration_deadline} onChange={handleChange} required className="input" />
                 </div>
 
-                {/* Custom Registration Form Builder */}
                 <div className="md:col-span-2 rounded-xl border border-line bg-raised/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -481,9 +579,20 @@ export default function AdminDashboard() {
                   )}
                 </div>
 
-                <div className="md:col-span-2">
-                  <button type="submit" disabled={submitting} className="btn btn-primary w-full py-3">
-                    {submitting ? "Creating event..." : "Create event"}
+                <div className="flex gap-3 md:col-span-2">
+                  {editingEventId !== null && (
+                    <button type="button" onClick={closeForm} disabled={submitting} className="btn btn-outline px-6 py-3">
+                      Cancel
+                    </button>
+                  )}
+                  <button type="submit" disabled={submitting} className="btn btn-primary flex-1 py-3">
+                    {submitting
+                      ? editingEventId !== null
+                        ? "Saving changes..."
+                        : "Creating event..."
+                      : editingEventId !== null
+                        ? "Save changes"
+                        : "Create event"}
                   </button>
                 </div>
               </form>
@@ -561,18 +670,28 @@ export default function AdminDashboard() {
                     key={event.id}
                     event={event}
                     footer={
-                      <div className="flex items-center justify-between gap-2 border-t border-line pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
                         <span className="text-xs text-muted">
                           {event.registered_count ?? 0} / {event.max_participants} filled
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleViewParticipants(event)}
-                          className="btn btn-outline px-3 py-1.5 text-xs"
-                        >
-                          <Users size={14} />
-                          Participants
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(event)}
+                            className="btn btn-outline px-3 py-1.5 text-xs"
+                          >
+                            <Pencil size={13} />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleViewParticipants(event)}
+                            className="btn btn-outline px-3 py-1.5 text-xs"
+                          >
+                            <Users size={14} />
+                            Participants
+                          </button>
+                        </div>
                       </div>
                     }
                   />
@@ -583,20 +702,31 @@ export default function AdminDashboard() {
         </>
       )}
 
-      {/* Participant Roster Modal */}
       {selectedEvent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="panel flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line px-6 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
               <div>
                 <h3 className="text-lg font-semibold text-white">{selectedEvent.title} — Participants</h3>
                 <p className="text-xs text-muted">
                   {participants.length} of {selectedEvent.max_participants} seats registered
                 </p>
               </div>
-              <button onClick={() => setSelectedEvent(null)} className="btn btn-outline px-2.5 py-1.5">
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                {participants.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="btn btn-outline px-3 py-1.5 text-xs"
+                  >
+                    <Download size={14} />
+                    Export CSV
+                  </button>
+                )}
+                <button onClick={() => setSelectedEvent(null)} className="btn btn-outline px-2.5 py-1.5">
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6">
