@@ -18,3 +18,19 @@ frontend/dist/
 
 
 .env.local
+*.db
+playwright-report/
+test-results/
+.pytest_cache/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.db
+node_modules/
+dist/
+playwright-report/
+test-results/
+.pytest_cache/
+.env
+.env.local

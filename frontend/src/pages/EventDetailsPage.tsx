@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, Check, Clock, MapPin, Trash2, Users } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Clock, MapPin, ShieldCheck, Trash2, Users } from "lucide-react";
 
 import {
   getEventById,
@@ -27,6 +27,8 @@ export default function EventDetailsPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  const isStudent = user?.role.toLowerCase() === "student";
+
   async function loadEvent() {
     try {
       setLoading(true);
@@ -46,10 +48,12 @@ export default function EventDetailsPage() {
       }
       setCustomResponses(initialResponses);
 
-      if (user) {
+      if (isStudent) {
         const registrations = await getMyRegistrations();
         const found = registrations.find((r) => r.event_id === eventData.id) || null;
         setRegistration(found);
+      } else {
+        setRegistration(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load event details.");
@@ -60,7 +64,7 @@ export default function EventDetailsPage() {
 
   useEffect(() => {
     loadEvent();
-  }, [id, user]);
+  }, [id, user?.id, isStudent]);
 
   async function handleRegister(e?: React.FormEvent) {
     if (e) e.preventDefault();
@@ -115,6 +119,10 @@ export default function EventDetailsPage() {
     : false;
   const isFull = event ? (event.registered_count ?? 0) >= event.max_participants : false;
 
+  const fieldLabelMap = new Map(
+    (event?.custom_fields || []).map((f) => [f.name, f.label || f.name])
+  );
+
   const details = event
     ? [
         { icon: CalendarDays, label: "Event date", value: formatDateTime(event.event_date) },
@@ -166,7 +174,7 @@ export default function EventDetailsPage() {
                 <dl className="mt-3 space-y-2 text-sm">
                   {Object.entries(registration.custom_responses || {}).map(([k, v]) => (
                     <div key={k} className="flex justify-between gap-4 border-b border-line/60 pb-2 last:border-none">
-                      <dt className="text-muted">{k}</dt>
+                      <dt className="text-muted">{fieldLabelMap.get(k) ?? k}</dt>
                       <dd className="font-medium text-white">{String(v)}</dd>
                     </div>
                   ))}
@@ -194,7 +202,24 @@ export default function EventDetailsPage() {
               {message && <Alert kind="success">{message}</Alert>}
               {error && <Alert kind="error">{error}</Alert>}
 
-              {registration ? (
+              {!isStudent ? (
+                <div className="space-y-3 text-center">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
+                    <ShieldCheck size={14} />
+                    Organiser / Admin Preview
+                  </div>
+                  <p className="text-xs text-muted">
+                    Student registration is disabled on management accounts.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/admin-dashboard")}
+                    className="btn btn-outline w-full py-2.5 text-xs"
+                  >
+                    Go to Management Dashboard
+                  </button>
+                </div>
+              ) : registration ? (
                 <div className="space-y-3">
                   <button disabled className="btn btn-done w-full py-3">
                     <Check size={17} />
