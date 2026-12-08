@@ -1,0 +1,393 @@
+[1mdiff --git a/backend/app/routers/events.py b/backend/app/routers/events.py[m
+[1mindex 9903814..af77c6b 100644[m
+[1m--- a/backend/app/routers/events.py[m
+[1m+++ b/backend/app/routers/events.py[m
+[36m@@ -1,134 +1,313 @@[m
+[32m+[m[32m﻿from datetime import datetime, timezone[m
+ [m
+[31m-from fastapi import APIRouter, Depends, HTTPException, status[m
+[32m+[m[32mfrom fastapi import APIRouter, Body, Depends, HTTPException, Query, status[m
+[32m+[m[32mfrom sqlalchemy import func, or_[m
+ from sqlalchemy.orm import Session[m
+ [m
+[32m+[m[32mfrom app.core.dependencies import ([m
+[32m+[m[32m    get_current_user,[m
+[32m+[m[32m    require_admin_or_approved_organiser,[m
+[32m+[m[32m)[m
+ from app.database.database import get_db[m
+ from app.models.event import Event[m
+[31m-from app.schemas.event import EventCreate, EventResponse[m
+[31m-from app.core.dependencies import require_admin, get_current_user[m
+[32m+[m[32mfrom app.models.registration import EventRegistration[m
+ from app.models.user import User[m
+[32m+[m[32mfrom app.schemas.event import EventCreate, EventResponse, EventUpdate[m
+[32m+[m[32mfrom app.schemas.registration import ([m
+[32m+[m[32m    EventParticipantResponse,[m
+[32m+[m[32m    MyRegistrationDetailResponse,[m
+[32m+[m[32m    RegistrationCreate,[m
+[32m+[m[32m    RegistrationResponse,[m
+[32m+[m[32m)[m
+ [m
+[32m+[m[32mrouter = APIRouter(prefix="/api/events", tags=["Events"])[m
+ [m
+[31m-from datetime import datetime, timezone[m
+[31m-from app.models.registration import EventRegistration[m
+[31m-from app.schemas.registration import RegistrationResponse[m
+ [m
+[32m+[m[32mdef _to_utc(dt: datetime) -> datetime:[m
+[32m+[m[32m    if dt.tzinfo is None:[m
+[32m+[m[32m        return dt.replace(tzinfo=timezone.utc)[m
+[32m+[m[32m    return dt.astimezone(timezone.utc)[m
+ [m
+[31m-router = APIRouter(prefix="/api/events", tags=["Events"])[m
+ [m
+[32m+[m[32mdef _serialize_event(event: Event, registered_count: int) -> EventResponse:[m
+[32m+[m[32m    now = datetime.now(timezone.utc)[m
+[32m+[m[32m    deadline_utc = _to_utc(event.registration_deadline)[m
+[32m+[m[32m    return EventResponse([m
+[32m+[m[32m        id=event.id,[m
+[32m+[m[32m        title=event.title,[m
+[32m+[m[32m        description=event.description,[m
+[32m+[m[32m        event_type=event.event_type,[m
+[32m+[m[32m        venue=event.venue,[m
+[32m+[m[32m        event_date=event.event_date,[m
+[32m+[m[32m        registration_deadline=event.registration_deadline,[m
+[32m+[m[32m        max_participants=event.max_participants,[m
+[32m+[m[32m        custom_fields=event.custom_fields or [],[m
+[32m+[m[32m        created_by=event.created_by,[m
+[32m+[m[32m        registered_count=registered_count,[m
+[32m+[m[32m        is_closed=deadline_utc < now,[m
+[32m+[m[32m    )[m
+ [m
+[31m-# Admin: Create a new event[m
+[31m-@router.post([m
+[31m-    "/",[m
+[31m-    response_model=EventResponse,[m
+[31m-    status_code=status.HTTP_201_CREATED[m
+[31m-)[m
+[32m+[m
+[32m+[m[32m@router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)[m
+[32m+[m[32m@router.post("/", response_model=EventResponse, status_code=status.HTTP_201_CREATED, include_in_schema=False)[m
+ def create_event([m
+     event_data: EventCreate,[m
+     db: Session = Depends(get_db),[m
+[31m-    current_user: User = Depends(require_admin)[m
+[32m+[m[32m    current_user: User = Depends(require_admin_or_approved_organiser),[m
+ ):[m
+[31m-    new_event = Event([m
+[31m-        **event_data.model_dump(),[m
+[31m-        created_by=current_user.id[m
+[31m-    )[m
+[32m+[m[32m    payload = event_data.model_dump()[m
+[32m+[m[32m    payload["custom_fields"] = [[m
+[32m+[m[32m        f.model_dump() if hasattr(f, "model_dump") else f[m
+[32m+[m[32m        for f in event_data.custom_fields[m
+[32m+[m[32m    ][m
+ [m
+[32m+[m[32m    new_event = Event(**payload, created_by=current_user.id)[m
+     db.add(new_event)[m
+     db.commit()[m
+     db.refresh(new_event)[m
+[32m+[m[32m    return _serialize_event(new_event, registered_count=0)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.get("", response_model=list[EventResponse])[m
+[32m+[m[32m@router.get("/", response_model=list[EventResponse], include_in_schema=False)[m
+[32m+[m[32mdef get_all_events([m
+[32m+[m[32m    q: str | None = Query(default=None),[m
+[32m+[m[32m    event_type: str | None = Query(default=None),[m
+[32m+[m[32m    date: str | None = Query(default=None),[m
+[32m+[m[32m    include_closed: bool = Query(default=False),[m
+[32m+[m[32m    db: Session = Depends(get_db),[m
+[32m+[m[32m):[m
+[32m+[m[32m    query = db.query(Event)[m
+[32m+[m
+[32m+[m[32m    if not include_closed:[m
+[32m+[m[32m        now = datetime.now(timezone.utc)[m
+[32m+[m[32m        query = query.filter(Event.registration_deadline >= now)[m
+[32m+[m
+[32m+[m[32m    if q and q.strip():[m
+[32m+[m[32m        pattern = f"%{q.strip()}%"[m
+[32m+[m[32m        query = query.filter([m
+[32m+[m[32m            or_([m
+[32m+[m[32m                Event.title.ilike(pattern),[m
+[32m+[m[32m                Event.description.ilike(pattern),[m
+[32m+[m[32m                Event.venue.ilike(pattern),[m
+[32m+[m[32m            )[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    if event_type and event_type.strip() and event_type.strip().lower() != "all":[m
+[32m+[m[32m        query = query.filter(func.lower(Event.event_type) == event_type.strip().lower())[m
+[32m+[m
+[32m+[m[32m    if date and date.strip():[m
+[32m+[m[32m        query = query.filter(func.date(Event.event_date) == date.strip())[m
+[32m+[m
+[32m+[m[32m    events = query.order_by(Event.event_date.asc()).all()[m
+[32m+[m
+[32m+[m[32m    counts_rows = ([m
+[32m+[m[32m        db.query(EventRegistration.event_id, func.count(EventRegistration.id))[m
+[32m+[m[32m        .group_by(EventRegistration.event_id)[m
+[32m+[m[32m        .all()[m
+[32m+[m[32m    )[m
+[32m+[m[32m    counts_map = {event_id: count for event_id, count in counts_rows}[m
+[32m+[m
+[32m+[m[32m    return [_serialize_event(ev, registered_count=counts_map.get(ev.id, 0)) for ev in events][m
+ [m
+[31m-    return new_event[m
+ [m
+[32m+[m[32m# Static routes MUST come before /{event_id}[m
+[32m+[m[32m@router.get("/managed", response_model=list[EventResponse])[m
+[32m+[m[32mdef get_managed_events([m
+[32m+[m[32m    db: Session = Depends(get_db),[m
+[32m+[m[32m    current_user: User = Depends(require_admin_or_approved_organiser),[m
+[32m+[m[32m):[m
+[32m+[m[32m    query = db.query(Event)[m
+[32m+[m[32m    if current_user.role != "admin":[m
+[32m+[m[32m        query = query.filter(Event.created_by == current_user.id)[m
+ [m
+[31m-# Public: View all events[m
+[31m-@router.get("/", response_model=list[EventResponse])[m
+[31m-def get_all_events(db: Session = Depends(get_db)):[m
+[31m-    return db.query(Event).all()[m
+[32m+[m[32m    events = query.order_by(Event.event_date.desc()).all()[m
+[32m+[m[32m    counts_rows = ([m
+[32m+[m[32m        db.query(EventRegistration.event_id, func.count(EventRegistration.id))[m
+[32m+[m[32m        .group_by(EventRegistration.event_id)[m
+[32m+[m[32m        .all()[m
+[32m+[m[32m    )[m
+[32m+[m[32m    counts_map = {event_id: count for event_id, count in counts_rows}[m
+ [m
+[31m-# Student: View my registered events[m
+[31m-@router.get("/my-registrations", response_model=list[RegistrationResponse])[m
+[32m+[m[32m    return [_serialize_event(ev, registered_count=counts_map.get(ev.id, 0)) for ev in events][m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.get("/my-registrations", response_model=list[MyRegistrationDetailResponse])[m
+ def get_my_registrations([m
+     db: Session = Depends(get_db),[m
+[31m-    current_user: User = Depends(get_current_user)[m
+[32m+[m[32m    current_user: User = Depends(get_current_user),[m
+ ):[m
+[31m-    registrations = db.query(EventRegistration).filter([m
+[31m-        EventRegistration.user_id == current_user.id[m
+[31m-    ).all()[m
+[32m+[m[32m    rows = ([m
+[32m+[m[32m        db.query(EventRegistration, Event)[m
+[32m+[m[32m        .join(Event, EventRegistration.event_id == Event.id)[m
+[32m+[m[32m        .filter(EventRegistration.user_id == current_user.id)[m
+[32m+[m[32m        .order_by(Event.event_date.asc())[m
+[32m+[m[32m        .all()[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    now = datetime.now(timezone.utc)[m
+[32m+[m[32m    return [[m
+[32m+[m[32m        MyRegistrationDetailResponse([m
+[32m+[m[32m            id=reg.id,[m
+[32m+[m[32m            user_id=reg.user_id,[m
+[32m+[m[32m            event_id=reg.event_id,[m
+[32m+[m[32m            custom_responses=reg.custom_responses or {},[m
+[32m+[m[32m            registered_at=reg.registered_at,[m
+[32m+[m[32m            event_title=ev.title,[m
+[32m+[m[32m            event_type=ev.event_type,[m
+[32m+[m[32m            venue=ev.venue,[m
+[32m+[m[32m            event_date=ev.event_date,[m
+[32m+[m[32m            registration_deadline=ev.registration_deadline,[m
+[32m+[m[32m            is_closed=_to_utc(ev.registration_deadline) < now,[m
+[32m+[m[32m        )[m
+[32m+[m[32m        for reg, ev in rows[m
+[32m+[m[32m    ][m
+[32m+[m
+ [m
+[31m-    return registrations[m
+[31m-    [m
+[31m-# Public: View a specific event[m
+ @router.get("/{event_id}", response_model=EventResponse)[m
+[31m-def get_event([m
+[32m+[m[32mdef get_event(event_id: int, db: Session = Depends(get_db)):[m
+[32m+[m[32m    event = db.query(Event).filter(Event.id == event_id).first()[m
+[32m+[m[32m    if not event:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")[m
+[32m+[m
+[32m+[m[32m    reg_count = db.query(EventRegistration).filter(EventRegistration.event_id == event_id).count()[m
+[32m+[m[32m    return _serialize_event(event, registered_count=reg_count)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.patch("/{event_id}", response_model=EventResponse)[m
+[32m+[m[32mdef update_event([m
+     event_id: int,[m
+[31m-    db: Session = Depends(get_db)[m
+[32m+[m[32m    event_data: EventUpdate,[m
+[32m+[m[32m    db: Session = Depends(get_db),[m
+[32m+[m[32m    current_user: User = Depends(require_admin_or_approved_organiser),[m
+ ):[m
+     event = db.query(Event).filter(Event.id == event_id).first()[m
+[31m-[m
+     if not event:[m
+[31m-        raise HTTPException([m
+[31m-            status_code=status.HTTP_404_NOT_FOUND,[m
+[31m-            detail="Event not found"[m
+[31m-        )[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")[m
+ [m
+[31m-    return event[m
+[32m+[m[32m    if current_user.role != "admin" and event.created_by != current_user.id:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit events you created")[m
+ [m
+[32m+[m[32m    updates = event_data.model_dump(exclude_unset=True)[m
+[32m+[m[32m    if "custom_fields" in updates and updates["custom_fields"] is not None:[m
+[32m+[m[32m        updates["custom_fields"] = [[m
+[32m+[m[32m            f.model_dump() if hasattr(f, "model_dump") else f[m
+[32m+[m[32m            for f in updates["custom_fields"][m
+[32m+[m[32m        ][m
+ [m
+[31m-# Student: Register for an event[m
+[31m-@router.post([m
+[31m-    "/{event_id}/register",[m
+[31m-    response_model=RegistrationResponse,[m
+[31m-    status_code=status.HTTP_201_CREATED[m
+[31m-)[m
+[31m-def register_for_event([m
+[32m+[m[32m    for key, value in updates.items():[m
+[32m+[m[32m        setattr(event, key, value)[m
+[32m+[m
+[32m+[m[32m    db.commit()[m
+[32m+[m[32m    db.refresh(event)[m
+[32m+[m
+[32m+[m[32m    reg_count = db.query(EventRegistration).filter(EventRegistration.event_id == event_id).count()[m
+[32m+[m[32m    return _serialize_event(event, registered_count=reg_count)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.get("/{event_id}/registrations", response_model=list[EventParticipantResponse])[m
+[32m+[m[32mdef get_event_registrations([m
+     event_id: int,[m
+     db: Session = Depends(get_db),[m
+[31m-    current_user: User = Depends(get_current_user)[m
+[32m+[m[32m    current_user: User = Depends(require_admin_or_approved_organiser),[m
+ ):[m
+     event = db.query(Event).filter(Event.id == event_id).first()[m
+[31m-[m
+     if not event:[m
+[31m-        raise HTTPException([m
+[31m-            status_code=status.HTTP_404_NOT_FOUND,[m
+[31m-            detail="Event not found"[m
+[31m-        )[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")[m
+ [m
+[31m-    now = datetime.now(timezone.utc)[m
+[32m+[m[32m    if current_user.role != "admin" and event.created_by != current_user.id:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only view registrations for events you created")[m
+ [m
+[31m-    if event.registration_deadline.replace(tzinfo=timezone.utc) < now:[m
+[31m-        raise HTTPException([m
+[31m-            status_code=status.HTTP_400_BAD_REQUEST,[m
+[31m-            detail="Registration deadline has passed"[m
+[32m+[m[32m    rows = ([m
+[32m+[m[32m        db.query(EventRegistration, User)[m
+[32m+[m[32m        .join(User, EventRegistration.user_id == User.id)[m
+[32m+[m[32m        .filter(EventRegistration.event_id == event_id)[m
+[32m+[m[32m        .order_by(EventRegistration.registered_at.asc())[m
+[32m+[m[32m        .all()[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    return [[m
+[32m+[m[32m        EventParticipantResponse([m
+[32m+[m[32m            registration_id=reg.id,[m
+[32m+[m[32m            user_id=user.id,[m
+[32m+[m[32m            student_name=user.name,[m
+[32m+[m[32m            student_email=user.email,[m
+[32m+[m[32m            usn=user.usn,[m
+[32m+[m[32m            department=user.department,[m
+[32m+[m[32m            phone=user.phone,[m
+[32m+[m[32m            custom_responses=reg.custom_responses or {},[m
+[32m+[m[32m            registered_at=reg.registered_at,[m
+         )[m
+[32m+[m[32m        for reg, user in rows[m
+[32m+[m[32m    ][m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.post("/{event_id}/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)[m
+[32m+[m[32mdef register_for_event([m
+[32m+[m[32m    event_id: int,[m
+[32m+[m[32m    payload: RegistrationCreate | None = Body(default=None),[m
+[32m+[m[32m    db: Session = Depends(get_db),[m
+[32m+[m[32m    current_user: User = Depends(get_current_user),[m
+[32m+[m[32m):[m
+[32m+[m[32m    event = db.query(Event).filter(Event.id == event_id).first()[m
+[32m+[m[32m    if not event:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")[m
+[32m+[m
+[32m+[m[32m    if _to_utc(event.registration_deadline) < datetime.now(timezone.utc):[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Registration deadline has passed")[m
+ [m
+     existing_registration = db.query(EventRegistration).filter([m
+         EventRegistration.user_id == current_user.id,[m
+[31m-        EventRegistration.event_id == event_id[m
+[32m+[m[32m        EventRegistration.event_id == event_id,[m
+     ).first()[m
+[31m-[m
+     if existing_registration:[m
+[31m-        raise HTTPException([m
+[31m-            status_code=status.HTTP_409_CONFLICT,[m
+[31m-            detail="You are already registered for this event"[m
+[31m-        )[m
+[31m-[m
+[31m-    total_registrations = db.query(EventRegistration).filter([m
+[31m-        EventRegistration.event_id == event_id[m
+[31m-    ).count()[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You are already registered for this event")[m
+ [m
+[32m+[m[32m    total_registrations = db.query(EventRegistration).filter(EventRegistration.event_id == event_id).count()[m
+     if total_registrations >= event.max_participants:[m
+[31m-        raise HTTPException([m
+[31m-            status_code=status.HTTP_400_BAD_REQUEST,[m
+[31m-            detail="Event is full"[m
+[31m-        )[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Event is full")[m
+[32m+[m
+[32m+[m[32m    responses = payload.custom_responses if payload else {}[m
+[32m+[m[32m    for field in (event.custom_fields or []):[m
+[32m+[m[32m        if field.get("required"):[m
+[32m+[m[32m            val = responses.get(field.get("name"))[m
+[32m+[m[32m            if val is None or str(val).strip() == "":[m
+[32m+[m[32m                raise HTTPException([m
+[32m+[m[32m                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,[m
+[32m+[m[32m                    detail=f"Missing required field: {field.get('label', field.get('name'))}",[m
+[32m+[m[32m                )[m
+ [m
+     registration = EventRegistration([m
+         user_id=current_user.id,[m
+[31m-        event_id=event_id[m
+[32m+[m[32m        event_id=event_id,[m
+[32m+[m[32m        custom_responses=responses,[m
+     )[m
+[31m-[m
+     db.add(registration)[m
+     db.commit()[m
+     db.refresh(registration)[m
+[31m-[m
+     return registration[m
+[32m+[m
+[32m+[m
+[32m+[m[32m@router.delete("/{event_id}/register", status_code=status.HTTP_200_OK)[m
+[32m+[m[32mdef unregister_from_event([m
+[32m+[m[32m    event_id: int,[m
+[32m+[m[32m    db: Session = Depends(get_db),[m
+[32m+[m[32m    current_user: User = Depends(get_current_user),[m
+[32m+[m[32m):[m
+[32m+[m[32m    event = db.query(Event).filter(Event.id == event_id).first()[m
+[32m+[m[32m    if not event:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")[m
+[32m+[m
+[32m+[m[32m    if _to_utc(event.registration_deadline) < datetime.now(timezone.utc):[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot unregister after the registration deadline has passed")[m
+[32m+[m
+[32m+[m[32m    registration = db.query(EventRegistration).filter([m
+[32m+[m[32m        EventRegistration.user_id == current_user.id,[m
+[32m+[m[32m        EventRegistration.event_id == event_id,[m
+[32m+[m[32m    ).first()[m
+[32m+[m[32m    if not registration:[m
+[32m+[m[32m        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="You are not registered for this event")[m
+[32m+[m
+[32m+[m[32m    db.delete(registration)[m
+[32m+[m[32m    db.commit()[m
+[32m+[m[32m    return {"message": "Unregistered from event successfully"}[m
