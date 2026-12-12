@@ -103,11 +103,10 @@ export default function LoginPage() {
           role="tab"
           aria-selected={portal === "student"}
           onClick={() => switchPortal("student")}
-          className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition ${
-            portal === "student"
+          className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition ${portal === "student"
               ? "bg-accent text-slate-950 shadow-sm"
               : "text-muted hover:text-white"
-          }`}
+            }`}
         >
           <GraduationCap size={16} />
           Student Login
@@ -118,11 +117,10 @@ export default function LoginPage() {
           role="tab"
           aria-selected={portal === "admin"}
           onClick={() => switchPortal("admin")}
-          className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition ${
-            portal === "admin"
+          className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition ${portal === "admin"
               ? "bg-accent text-slate-950 shadow-sm"
               : "text-muted hover:text-white"
-          }`}
+            }`}
         >
           <ShieldCheck size={16} />
           Organiser / Admin
@@ -130,7 +128,7 @@ export default function LoginPage() {
       </div>
 
       <h1 className="text-3xl font-bold">
-        {portal === "admin" ? "Organiser & Admin Portal" : "Don't come back"}
+        {portal === "admin" ? "Organiser & Admin Portal" : "Welcome back"}
       </h1>
       <p className="mt-2 text-sm text-muted">
         {portal === "admin"
