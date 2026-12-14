@@ -128,7 +128,7 @@ export default function LoginPage() {
       </div>
 
       <h1 className="text-3xl font-bold">
-        {portal === "admin" ? "Organiser & Admin Portal" : "God Save you"}
+        {portal === "admin" ? "Organiser & Admin Portal" : "Welcome Back"}
       </h1>
       <p className="mt-2 text-sm text-muted">
         {portal === "admin"
